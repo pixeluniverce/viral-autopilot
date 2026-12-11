@@ -10,6 +10,8 @@ import pathlib
 import random
 import re
 import subprocess
+import time
+import urllib.parse
 
 import requests
 
@@ -277,6 +279,43 @@ def stock_clip(query, dest, used):
     return pexels_clip(query, dest, used) or pixabay_clip(query, dest, used)
 
 
+def ai_image_clip(query, dest, seconds):
+    """No-key fallback: free AI image (pollinations.ai) turned into a slow-zoom clip."""
+    if os.getenv("AI_IMAGES", "1") == "0":
+        return False
+    prompt = f"{query}, cinematic photo, dramatic lighting, vertical composition, no text, no watermark"
+    url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt)
+    img = pathlib.Path(str(dest) + ".jpg")
+    ok = False
+    for attempt in range(3):
+        try:
+            r = requests.get(
+                url,
+                params={"width": 1080, "height": 1920, "nologo": "true", "seed": random.randint(1, 10**6)},
+                timeout=120,
+            )
+            if r.status_code == 200 and r.headers.get("content-type", "").startswith("image") and len(r.content) > 5000:
+                img.write_bytes(r.content)
+                ok = True
+                break
+            print("ai image status", r.status_code, flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("ai image failed:", e, flush=True)
+        time.sleep(8 * (attempt + 1))
+    if not ok:
+        return False
+    frames = max(int(seconds * 30), 30)
+    try:
+        run(["ffmpeg", "-y", "-loglevel", "error", "-i", img, "-vf",
+             f"scale=1296:2304:force_original_aspect_ratio=increase,crop=1296:2304,"
+             f"zoompan=z='min(zoom+0.0012,1.2)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=30,"
+             f"format=yuv420p", "-frames:v", str(frames), "-an", "-c:v", "libx264", "-preset", "veryfast", dest])
+        return True
+    except Exception as e:  # noqa: BLE001
+        print("zoom clip failed:", e, flush=True)
+        return False
+
+
 def make_auto():
     niche = os.getenv("NICHE") or "amazing facts, motivation, smart money tips, tech tricks"
     topic = os.getenv("TOPIC", "").strip()
@@ -317,7 +356,7 @@ Return ONLY JSON:
     used, parts = set(), []
     for i, q in enumerate(scenes):
         raw, part = WORK / f"raw{i}.mp4", WORK / f"part{i}.mp4"
-        if stock_clip(q, raw, used):
+        if stock_clip(q, raw, used) or ai_image_clip(q, raw, seg + 0.5):
             src = ["-stream_loop", "-1", "-i", raw]
         else:
             src = ["-f", "lavfi", "-i", "color=c=0x1e293b:s=1080x1920:r=30"]
