@@ -236,6 +236,47 @@ def pexels_clip(query, dest, used):
         return False
 
 
+def pixabay_clip(query, dest, used):
+    key = os.getenv("PIXABAY_API_KEY", "").strip()
+    if not key:
+        return False
+    try:
+        r = requests.get(
+            "https://pixabay.com/api/videos/",
+            params={"key": key, "q": query[:90], "per_page": 20, "safesearch": "true"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        hits = [h for h in r.json().get("hits", []) if ("pb", h["id"]) not in used and h.get("duration", 0) >= 4]
+        if not hits:
+            return False
+        # prefer portrait clips, otherwise any (the render crops to 9:16)
+        def dims(h):
+            v = h["videos"].get("medium") or h["videos"].get("small") or h["videos"].get("large") or {}
+            return v.get("width", 0), v.get("height", 0)
+
+        portrait = [h for h in hits if dims(h)[1] > dims(h)[0]]
+        h = random.choice((portrait or hits)[:5])
+        used.add(("pb", h["id"]))
+        v = h["videos"].get("medium") or h["videos"].get("small") or h["videos"].get("large")
+        if not v or not v.get("url"):
+            return False
+        with requests.get(v["url"], stream=True, timeout=120) as d:
+            d.raise_for_status()
+            with open(dest, "wb") as fh:
+                for c in d.iter_content(1 << 20):
+                    fh.write(c)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print("pixabay failed for", query, e)
+        return False
+
+
+def stock_clip(query, dest, used):
+    """Free stock footage: Pexels first (if you have a key), then Pixabay."""
+    return pexels_clip(query, dest, used) or pixabay_clip(query, dest, used)
+
+
 def make_auto():
     niche = os.getenv("NICHE") or "amazing facts, motivation, smart money tips, tech tricks"
     topic = os.getenv("TOPIC", "").strip()
@@ -276,7 +317,7 @@ Return ONLY JSON:
     used, parts = set(), []
     for i, q in enumerate(scenes):
         raw, part = WORK / f"raw{i}.mp4", WORK / f"part{i}.mp4"
-        if pexels_clip(q, raw, used):
+        if stock_clip(q, raw, used):
             src = ["-stream_loop", "-1", "-i", raw]
         else:
             src = ["-f", "lavfi", "-i", "color=c=0x1e293b:s=1080x1920:r=30"]

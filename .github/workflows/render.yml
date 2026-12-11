@@ -46,6 +46,7 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -64,7 +65,7 @@ jobs:
             echo "$msg" >> run.log
             exit 1
           fi
-          [ -z "$PEXELS_API_KEY" ] && echo "::warning::PEXELS_API_KEY is empty, videos will use plain backgrounds"
+          [ -z "$PEXELS_API_KEY" ] && [ -z "$PIXABAY_API_KEY" ] && echo "::warning::No PEXELS_API_KEY or PIXABAY_API_KEY, videos will use plain backgrounds"
           APP_URL="${APP_URL%/}"
           body=$(curl -s --max-time 30 "$APP_URL/api/status" || true)
           if ! echo "$body" | grep -q "Unauthorized"; then
