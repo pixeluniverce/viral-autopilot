@@ -54,7 +54,7 @@ jobs:
       - name: Check secrets and app link
         run: |
           missing=""
-          for v in APP_URL WORKER_SECRET BLOB_READ_WRITE_TOKEN; do
+          for v in APP_URL WORKER_SECRET; do
             [ -z "${!v}" ] && missing="$missing $v"
           done
           if [ -z "$GEMINI_API_KEY" ] && [ -z "$ANTHROPIC_API_KEY" ]; then missing="$missing GEMINI_API_KEY"; fi

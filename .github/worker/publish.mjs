@@ -1,18 +1,23 @@
 // Uploads rendered videos to Vercel Blob and reports back to the app.
-//   node worker/publish.mjs        -> upload out/result.json items + callback
-//   node worker/publish.mjs fail   -> report a failed run
+//   node publish.mjs        -> upload out/result.json items + callback
+//   node publish.mjs fail   -> report a failed run
 import fs from 'node:fs';
 
 const APP_URL = (process.env.APP_URL || '').replace(/\/$/, '');
 const JOB_ID = process.env.JOB_ID;
+const HEADERS = { 'content-type': 'application/json', 'x-worker-secret': process.env.WORKER_SECRET || '' };
 
 async function callback(body) {
-  const r = await fetch(`${APP_URL}/api/callback`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-worker-secret': process.env.WORKER_SECRET || '' },
-    body: JSON.stringify(body),
-  });
+  const r = await fetch(`${APP_URL}/api/callback`, { method: 'POST', headers: HEADERS, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`Callback failed: ${r.status} ${await r.text()}`);
+}
+
+// If the real token is not available in GitHub, ask the app for a short-lived upload token.
+async function clientTokenFor(pathname) {
+  const r = await fetch(`${APP_URL}/api/blob-token`, { method: 'POST', headers: HEADERS, body: JSON.stringify({ pathname }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.clientToken) throw new Error(`Upload permission failed: ${r.status} ${j.error || ''}`);
+  return j.clientToken;
 }
 
 if (process.argv[2] === 'fail') {
@@ -24,16 +29,23 @@ if (process.argv[2] === 'fail') {
   await callback({ jobId: JOB_ID, ok: false, error: msg });
   console.log('Reported failure');
 } else {
-  const { put } = await import('@vercel/blob');
+  const directToken = (process.env.BLOB_READ_WRITE_TOKEN || '').trim();
+  const mod = directToken ? await import('@vercel/blob') : await import('@vercel/blob/client');
+  const put = mod.put;
+  if (!put) throw new Error('@vercel/blob put() not found');
+
   const data = JSON.parse(fs.readFileSync('out/result.json', 'utf8'));
   const results = [];
   for (let i = 0; i < data.results.length; i++) {
     const item = data.results[i];
-    const blob = await put(`videos/${JOB_ID}-${i}.mp4`, fs.readFileSync(item.file), {
+    const body = fs.readFileSync(item.file);
+    const pathname = `videos/${JOB_ID}-${i}-${Date.now()}.mp4`;
+    const token = directToken || (await clientTokenFor(pathname));
+    const blob = await put(pathname, body, {
       access: 'public',
-      addRandomSuffix: true,
       contentType: 'video/mp4',
-      token: process.env.BLOB_READ_WRITE_TOKEN,
+      token,
+      multipart: body.length > 20 * 1024 * 1024,
     });
     results.push({
       videoUrl: blob.url,
