@@ -16,7 +16,11 @@ async function callback(body) {
 }
 
 if (process.argv[2] === 'fail') {
-  const msg = `Render failed. See run: ${process.env.RUN_URL || ''}`;
+  let tail = '';
+  try {
+    tail = fs.readFileSync('run.log', 'utf8').trim().split('\n').slice(-8).join(' | ').slice(-520);
+  } catch {}
+  const msg = `${tail || 'Render failed'} -- run: ${process.env.RUN_URL || ''}`;
   await callback({ jobId: JOB_ID, ok: false, error: msg });
   console.log('Reported failure');
 } else {

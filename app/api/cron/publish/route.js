@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { del } from '@vercel/blob';
 import { isAuthed } from '@/lib/auth';
 import { listJobs, saveJob } from '@/lib/db';
 import { publishJob } from '@/lib/pipeline';
@@ -14,7 +15,7 @@ async function handle(req) {
     const now = Date.now();
 
     for (const j of jobs) {
-      if (j.status === 'rendering' && now - j.createdAt > 90 * 60000) {
+      if (j.status === 'rendering' && now - j.createdAt > 60 * 60000) {
         j.status = 'failed';
         j.error = 'Render timed out (check the GitHub Actions run)';
         await saveJob(j);
@@ -35,7 +36,23 @@ async function handle(req) {
       const done = await publishJob(j);
       processed.push({ id: done.id, status: done.status, error: done.error || null });
     }
-    return NextResponse.json({ checked: jobs.length, due: due.length, processed });
+
+    // Free storage: remove videos that were published more than KEEP_DAYS ago.
+    const keepMs = Number(process.env.KEEP_DAYS || 3) * 86400000;
+    let cleaned = 0;
+    for (const j of jobs) {
+      if (j.status === 'published' && j.videoUrl && j.publishedAt && now - j.publishedAt > keepMs) {
+        try {
+          await del(j.videoUrl);
+        } catch {}
+        j.videoUrl = null;
+        j.videoRemoved = true;
+        await saveJob(j);
+        cleaned++;
+      }
+    }
+
+    return NextResponse.json({ checked: jobs.length, due: due.length, processed, cleaned });
   } catch (e) {
     return NextResponse.json({ error: String(e.message || e) }, { status: 500 });
   }

@@ -55,3 +55,13 @@ button:disabled { opacity: .5; cursor: wait; }
 .msg { padding: 10px 12px; border-radius: 10px; background: #1b2638; margin-bottom: 16px; font-size: .9rem; }
 a { color: var(--info); }
 .actions { margin-top: 8px; }
+.acct { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line); }
+.acct:first-of-type { border-top: 0; }
+.acct-info { display: flex; align-items: center; gap: 12px; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; }
+.hint { color: var(--muted); font-size: .8rem; margin: 4px 0 8px; word-break: break-all; }
+.hint code, code { background: #0e1420; padding: 2px 6px; border-radius: 6px; font-size: .78rem; }
+details.hint { margin-top: 10px; }
+details.hint summary { cursor: pointer; }
+.actions a { text-decoration: none; }
+.warnbox { border: 1px solid #7a5a12; background: #2a2210; color: #fbbf24; }

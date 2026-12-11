@@ -45,28 +45,68 @@ def llm_text(prompt, max_tokens=2500):
     """Free path: Google Gemini (GEMINI_API_KEY). Paid fallback: Claude (ANTHROPIC_API_KEY)."""
     gkey = os.getenv("GEMINI_API_KEY", "").strip()
     if gkey:
-        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-        last = None
-        for attempt in range(3):
-            r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": gkey, "content-type": "application/json"},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.9},
-                },
-                timeout=120,
-            )
-            if r.status_code == 200:
-                parts = r.json()["candidates"][0]["content"]["parts"]
-                return "".join(p.get("text", "") for p in parts)
-            last = f"Gemini error {r.status_code}: {r.text[:300]}"
-            print(last, flush=True)
-            if r.status_code not in (429, 500, 503):
-                break
-            import time
+        import time
 
-            time.sleep(20 * (attempt + 1))
+        pref = os.getenv("GEMINI_MODEL", "").strip()
+        candidates = ([pref] if pref else []) + ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"]
+        discovered = False
+        last = "no Gemini model worked"
+        i = 0
+        while i < len(candidates):
+            model = candidates[i]
+            i += 1
+            for attempt in range(3):
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": gkey, "content-type": "application/json"},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "responseMimeType": "application/json",
+                            "temperature": 0.9,
+                            "maxOutputTokens": 8192,
+                        },
+                    },
+                    timeout=120,
+                )
+                if r.status_code == 200:
+                    j = r.json()
+                    cands = j.get("candidates") or []
+                    parts = (cands[0].get("content") or {}).get("parts", []) if cands else []
+                    text = "".join(p.get("text", "") for p in parts)
+                    if text.strip():
+                        print(f"Gemini model used: {model}", flush=True)
+                        return text
+                    last = f"Gemini returned no text ({model}): {str(j)[:250]}"
+                    print(last, flush=True)
+                    break
+                last = f"Gemini error {r.status_code} ({model}): {r.text[:250]}"
+                print(last, flush=True)
+                if r.status_code in (429, 500, 503):
+                    time.sleep(20 * (attempt + 1))
+                    continue
+                break  # 400/403/404: try the next model (403/400 with a bad key will fail all, which is fine)
+            if i >= len(candidates) and not discovered:
+                discovered = True
+                try:
+                    lm = requests.get(
+                        "https://generativelanguage.googleapis.com/v1beta/models",
+                        params={"pageSize": 200},
+                        headers={"x-goog-api-key": gkey},
+                        timeout=30,
+                    ).json()
+                    for m in lm.get("models", []):
+                        n = m.get("name", "").split("/")[-1]
+                        if (
+                            "flash" in n
+                            and "generateContent" in m.get("supportedGenerationMethods", [])
+                            and not re.search(r"lite|image|tts|live|audio|native|computer|embedding", n)
+                            and n not in candidates
+                        ):
+                            candidates.append(n)
+                    print("Discovered Gemini models:", candidates[3:], flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print("Model discovery failed:", e, flush=True)
         raise RuntimeError(last)
 
     import anthropic
@@ -263,7 +303,7 @@ def make_clip():
     url = os.environ["SRC_URL"]
     count = int(os.getenv("CLIP_COUNT", "3"))
 
-    cmd = ["yt-dlp", "--no-playlist", "--write-info-json", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+    cmd = ["yt-dlp", "--no-playlist", "--write-info-json", "--js-runtimes", "node", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
            "--merge-output-format", "mp4", "-o", str(WORK / "src.%(ext)s")]
     cookies = os.getenv("YT_COOKIES", "").strip()
     if cookies:

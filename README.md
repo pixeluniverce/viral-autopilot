@@ -74,3 +74,12 @@ Paste a link in the dashboard → the worker downloads it, transcribes it, asks 
 
 ## Vercel shows "Import multi-service project"?
 Fixed in this version: the worker now lives in `.github/worker/`, so Vercel sees only one Next.js app. If you ever see the multi-service screen again, click **Import single project** next to `app (Next.js)` or set Application Preset to **Next.js**.
+
+## Connect accounts from the dashboard (no manual tokens)
+Dashboard -> **Connected accounts** shows which YouTube channel, Facebook Page and Instagram are linked.
+
+**YouTube**: set `YT_CLIENT_ID` + `YT_CLIENT_SECRET` in Vercel, add the redirect URL shown in the dashboard (`https://YOUR-APP.vercel.app/api/connect/youtube/callback`) to your Google OAuth client, then press **Connect YouTube** and choose your channel.
+
+**Facebook + Instagram**: create an app at developers.facebook.com (type: Business), add *Facebook Login for Business / Facebook Login*, set `FB_APP_ID` + `FB_APP_SECRET` in Vercel, add the redirect URL `https://YOUR-APP.vercel.app/api/connect/facebook/callback`, then press **Connect Facebook + Instagram**. Instagram must be Business/Creator and linked to the Page. Page tokens made this way do not expire.
+
+**Downloads**: every ready/published video has a **Download** button. Files are kept `KEEP_DAYS` (default 3) after posting, then deleted to save free storage.

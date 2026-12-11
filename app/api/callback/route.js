@@ -15,7 +15,7 @@ export async function POST(req) {
 
   if (!ok || !results.length) {
     job.status = 'failed';
-    job.error = String(error || 'Worker returned no video').slice(0, 500);
+    job.error = String(error || 'Worker returned no video').slice(0, 900);
     await saveJob(job);
     return NextResponse.json({ ok: true });
   }
@@ -37,6 +37,7 @@ export async function POST(req) {
   // Clip mode can return several clips: queue the extras into the next free slots.
   if (results.length > 1) {
     const taken = takenSlots(await listJobs(200));
+    const targets = await activeTargets();
     for (const r of results.slice(1)) {
       const slot = nextFreeSlot(taken);
       taken.add(slot);
@@ -46,7 +47,7 @@ export async function POST(req) {
         url: job.url,
         status: 'ready',
         scheduledAt: slot,
-        targets: activeTargets(),
+        targets,
         published: {},
         attempts: 0,
         createdAt: Date.now(),

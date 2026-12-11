@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from 'react';
 const fmt = (ms) =>
   ms ? new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
+const dl = (url) => `${url}${url.includes('?') ? '&' : '?'}download=1`;
+
 export default function Home() {
   const [pw, setPw] = useState('');
   const [authed, setAuthed] = useState(false);
@@ -43,6 +45,10 @@ export default function Home() {
   }, [api]);
 
   useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get('connected')) setMsg('Connected ✓ ' + p.get('connected'));
+    if (p.get('connect_error')) setMsg('Connect failed: ' + p.get('connect_error'));
+    if (p.toString()) window.history.replaceState({}, '', '/');
     if (localStorage.getItem('adminPw')) refresh().catch(() => {});
   }, [refresh]);
 
@@ -90,6 +96,31 @@ export default function Home() {
     setBusy(false);
   }
 
+  async function connect(provider) {
+    setBusy(true);
+    setMsg('');
+    try {
+      const d = await api('/api/connect/start', { method: 'POST', body: JSON.stringify({ provider }) });
+      window.location.href = d.url;
+    } catch (err) {
+      setMsg('Error: ' + err.message);
+      setBusy(false);
+    }
+  }
+
+  async function disconnect(provider) {
+    if (!confirm(`Disconnect ${provider}? Videos will stop uploading there.`)) return;
+    setBusy(true);
+    try {
+      await api('/api/connect/disconnect', { method: 'POST', body: JSON.stringify({ provider }) });
+      setMsg('Disconnected.');
+      await refresh();
+    } catch (err) {
+      setMsg('Error: ' + err.message);
+    }
+    setBusy(false);
+  }
+
   if (!authed) {
     return (
       <div className="wrap" style={{ maxWidth: 420, paddingTop: 80 }}>
@@ -105,13 +136,15 @@ export default function Home() {
     );
   }
 
+  const acc = status?.accounts || {};
   const chips = status
     ? [
         ['Database', status.redis],
         ['Storage', status.blob],
         ['GitHub worker', status.github],
-        ['YouTube', status.youtube],
-        ['Instagram', status.instagram],
+        ['YouTube', Boolean(acc.youtube)],
+        ['Instagram', Boolean(acc.instagram)],
+        ['Facebook', Boolean(acc.facebook)],
       ]
     : [];
 
@@ -119,7 +152,7 @@ export default function Home() {
     <div className="wrap">
       <h1>Viral Autopilot</h1>
       <p className="sub">
-        Auto-posts at {status?.postTimes} ({status?.timezone}). Next slots:{' '}
+        Auto-posts at {status?.postTimes} ({status?.timezone}). Next slots (your device time):{' '}
         {(status?.nextSlots || []).map(fmt).join(' · ') || '—'}
       </p>
 
@@ -132,6 +165,102 @@ export default function Home() {
       </div>
 
       {msg && <div className="msg">{msg}</div>}
+
+      {status?.renderPaused && (
+        <div className="msg warnbox">
+          Automatic video creation is paused because the last 3 renders failed. Open your GitHub repo → Actions →
+          the red run → the red step to see why (the error is also shown on each failed item below). After fixing,
+          press <b>Create video</b> once. When it succeeds, automation continues by itself.
+        </div>
+      )}
+
+      <div className="card">
+        <h2>Connected accounts</h2>
+
+        <div className="acct">
+          <div className="acct-info">
+            {acc.youtube?.thumb && <img src={acc.youtube.thumb} alt="" className="avatar" />}
+            <div>
+              <div className="title">YouTube</div>
+              {acc.youtube ? (
+                <div className="meta">
+                  {acc.youtube.title ? (
+                    <>
+                      Channel: <b>{acc.youtube.title}</b>
+                      {acc.youtube.channelId && (
+                        <> · <a href={`https://youtube.com/channel/${acc.youtube.channelId}`} target="_blank" rel="noreferrer">open</a></>
+                      )}
+                    </>
+                  ) : (
+                    <>Connected from Vercel env (channel name unknown). Press Connect to show the name.</>
+                  )}
+                </div>
+              ) : (
+                <div className="meta">Not connected</div>
+              )}
+            </div>
+          </div>
+          <div>
+            <button className="ghost" disabled={busy} onClick={() => connect('youtube')}>
+              {acc.youtube?.title ? 'Reconnect' : 'Connect YouTube'}
+            </button>
+            {acc.youtube?.source === 'app' && (
+              <button className="ghost" disabled={busy} onClick={() => disconnect('youtube')}>Disconnect</button>
+            )}
+          </div>
+        </div>
+        {!status?.youtubeApp && (
+          <div className="hint">Add <code>YT_CLIENT_ID</code> and <code>YT_CLIENT_SECRET</code> in Vercel to enable this button.</div>
+        )}
+
+        <div className="acct">
+          <div className="acct-info">
+            <div>
+              <div className="title">Facebook Page</div>
+              <div className="meta">{acc.facebook ? <>Page: <b>{acc.facebook.title}</b></> : 'Not connected'}</div>
+            </div>
+          </div>
+          <div>
+            <button className="ghost" disabled={busy} onClick={() => connect('facebook')}>
+              {acc.facebook ? 'Reconnect' : 'Connect Facebook + Instagram'}
+            </button>
+            {acc.facebook && (
+              <button className="ghost" disabled={busy} onClick={() => disconnect('facebook')}>Disconnect</button>
+            )}
+          </div>
+        </div>
+
+        <div className="acct">
+          <div className="acct-info">
+            <div>
+              <div className="title">Instagram</div>
+              <div className="meta">
+                {acc.instagram ? (
+                  <>Account: <b>{acc.instagram.username ? '@' + acc.instagram.username : acc.instagram.userId}</b></>
+                ) : (
+                  'Not connected (comes with the Facebook connection if the Page is linked to a Business/Creator Instagram)'
+                )}
+              </div>
+            </div>
+          </div>
+          <div>
+            {acc.instagram && (
+              <button className="ghost" disabled={busy} onClick={() => disconnect('instagram')}>Disconnect</button>
+            )}
+          </div>
+        </div>
+        {!status?.facebookApp && (
+          <div className="hint">Add <code>FB_APP_ID</code> and <code>FB_APP_SECRET</code> in Vercel to enable Facebook and Instagram.</div>
+        )}
+
+        <details className="hint">
+          <summary>Redirect URLs to paste in Google / Meta settings</summary>
+          <div>Google OAuth client → Authorized redirect URI:</div>
+          <code>{status?.redirectUris?.youtube}</code>
+          <div>Meta app → Facebook Login → Valid OAuth Redirect URI:</div>
+          <code>{status?.redirectUris?.facebook}</code>
+        </details>
+      </div>
 
       <div className="grid">
         <div className="card">
@@ -172,7 +301,21 @@ export default function Home() {
       </div>
 
       <div className="card">
-        <h2>Queue ({jobs.length})</h2>
+        <div className="row">
+          <h2>Queue ({jobs.length})</h2>
+          {jobs.some((j) => j.status === 'failed') && (
+            <button
+              className="ghost"
+              disabled={busy}
+              onClick={async () => {
+                if (!confirm('Remove all failed items?')) return;
+                await submit('/api/jobs', { action: 'clear-failed' }, 'Failed items removed.');
+              }}
+            >
+              Clear failed
+            </button>
+          )}
+        </div>
         {jobs.length === 0 && <div className="meta">Nothing yet. Create a video above.</div>}
         {jobs.map((j) => (
           <div className="job" key={j.id}>
@@ -185,6 +328,10 @@ export default function Home() {
                     <> · <a href={j.published.youtube.url} target="_blank" rel="noreferrer">YouTube</a></>
                   )}
                   {j.published?.instagram && <> · Instagram ✓</>}
+                  {j.published?.facebook && (
+                    <> · <a href={j.published.facebook.url} target="_blank" rel="noreferrer">Facebook</a></>
+                  )}
+                  {j.videoRemoved && <> · file removed to save space</>}
                 </div>
               </div>
               <span className={`badge s-${j.status}`}>{j.status}</span>
@@ -192,9 +339,14 @@ export default function Home() {
             {j.error && <div className="err">{j.error}</div>}
             <div className="actions">
               {j.videoUrl && (
-                <a href={j.videoUrl} target="_blank" rel="noreferrer">
-                  <button className="ghost">Preview</button>
-                </a>
+                <>
+                  <a href={j.videoUrl} target="_blank" rel="noreferrer">
+                    <button className="ghost">Preview</button>
+                  </a>
+                  <a href={dl(j.videoUrl)} download>
+                    <button className="ghost">Download</button>
+                  </a>
+                </>
               )}
               {j.status === 'ready' && (
                 <button className="ghost" disabled={busy} onClick={() => jobAction(j.id, 'publish-now')}>Publish now</button>

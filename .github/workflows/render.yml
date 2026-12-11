@@ -22,6 +22,10 @@ on:
       voice:
         default: 'en-US-AndrewNeural'
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -38,35 +42,65 @@ jobs:
       TTS_VOICE: ${{ inputs.voice }}
       APP_URL: ${{ secrets.APP_URL }}
       WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+      BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+      YT_COOKIES: ${{ secrets.YT_COOKIES }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check secrets and app link
+        run: |
+          missing=""
+          for v in APP_URL WORKER_SECRET BLOB_READ_WRITE_TOKEN; do
+            [ -z "${!v}" ] && missing="$missing $v"
+          done
+          if [ -z "$GEMINI_API_KEY" ] && [ -z "$ANTHROPIC_API_KEY" ]; then missing="$missing GEMINI_API_KEY"; fi
+          if [ -n "$missing" ]; then
+            msg="Missing GitHub secrets:$missing (repo Settings > Secrets and variables > Actions)"
+            echo "::error title=Missing secrets::$msg"
+            echo "$msg" >> run.log
+            exit 1
+          fi
+          [ -z "$PEXELS_API_KEY" ] && echo "::warning::PEXELS_API_KEY is empty, videos will use plain backgrounds"
+          APP_URL="${APP_URL%/}"
+          body=$(curl -s --max-time 30 "$APP_URL/api/status" || true)
+          if ! echo "$body" | grep -q "Unauthorized"; then
+            msg="APP_URL does not reach your app (got: ${body:0:120}). It must look like https://your-app.vercel.app with nothing after it."
+            echo "::error title=Bad APP_URL::$msg"
+            echo "$msg" >> run.log
+            exit 1
+          fi
+          echo "Secrets OK, app reachable"
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-      - name: Install ffmpeg and fonts
-        run: sudo apt-get update -y && sudo apt-get install -y ffmpeg fonts-noto-core
+          node-version: '22'
+
+      - name: Install fonts
+        run: |
+          sudo apt-get update -y || true
+          sudo apt-get install -y fonts-noto-core || echo "font install failed (non-fatal)"
+          which ffmpeg || sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -1
+
       - name: Install Python packages
-        run: pip install -r .github/worker/requirements-worker.txt
+        run: pip install -r .github/worker/requirements-worker.txt 2>&1 | tee -a run.log
+
       - name: Install Node packages
-        run: cd .github/worker && npm install --no-audit --no-fund
+        run: cd .github/worker && npm install --no-audit --no-fund 2>&1 | tee -a ../../run.log
+
       - name: Write script and render video
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-          YT_COOKIES: ${{ secrets.YT_COOKIES }}
-        run: python .github/worker/main.py
+        run: python -u .github/worker/main.py 2>&1 | tee -a run.log
+
       - name: Upload video and notify app
-        env:
-          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
-        run: node .github/worker/publish.mjs
-      - name: Report failure
+        run: node .github/worker/publish.mjs 2>&1 | tee -a run.log
+
+      - name: Report failure to the app
         if: failure()
         run: node .github/worker/publish.mjs fail
